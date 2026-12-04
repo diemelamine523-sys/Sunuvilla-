@@ -81,7 +81,7 @@ export default function App() {
     }
     const { data, error } = await supabase
       .from('profiles')
-      .select('*')
+      .select('id, phone, subscription_status, trial_ends_at, subscription_ends_at, is_admin, passe_temps, created_at')
       .eq('id', session.user.id)
       .maybeSingle();
 
@@ -89,10 +89,18 @@ export default function App() {
       setProfileError(true);
       return;
     }
-    const p = data as Profile | null;
+    let p = data as Profile | null;
     if (!p) {
-      setProfileError(true);
-      return;
+      const { data: created, error: insertError } = await supabase
+        .from('profiles')
+        .insert({ id: session.user.id })
+        .select('id, phone, subscription_status, trial_ends_at, subscription_ends_at, is_admin, passe_temps, created_at')
+        .maybeSingle();
+      if (insertError || !created) {
+        setProfileError(true);
+        return;
+      }
+      p = created as Profile;
     }
     setProfileError(false);
     setProfile(p);
@@ -111,7 +119,7 @@ export default function App() {
       supabase.from('reservations').select('*').order('created_at', { ascending: false }),
       supabase.from('electricity_readings').select('*').order('created_at', { ascending: false }),
       supabase.from('cleaning_tasks').select('*').order('created_at', { ascending: false }),
-      supabase.from('profiles').select('*').eq('id', session.user.id).maybeSingle(),
+      supabase.from('profiles').select('id, phone, subscription_status, trial_ends_at, subscription_ends_at, is_admin, passe_temps, created_at').eq('id', session.user.id).maybeSingle(),
       supabase.from('activity_log').select('*').order('created_at', { ascending: false }),
     ]);
     if (v.data) setVillas(v.data as Villa[]);
