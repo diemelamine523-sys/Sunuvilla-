@@ -22,7 +22,6 @@ import { ScreenHeader } from '@/components/ScreenHeader';
 import { EmptyState } from '@/components/EmptyState';
 import { BottomSheet } from '@/components/BottomSheet';
 import { Button, Field, TextInput, Select } from '@/components/ui';
-import { ADMIN_PIN } from '@/lib/config';
 import { ActivityLog } from '@/lib/types';
 import {
   formatFCFA,
@@ -80,10 +79,13 @@ export function ReservationsScreen({ villas, reservations, profile, activityLog,
   const [detailsOpenId, setDetailsOpenId] = useState<string | null>(null);
   const frontInputRef = useRef<HTMLInputElement>(null);
   const backInputRef = useRef<HTMLInputElement>(null);
-  // Verrou anti-fraude : annulation passe-temps > 10 min protégée par PIN Patron
+  // Annulation protégée : tout删suppression de réservation exige le code PIN Patron,
+  // vérifié côté serveur (jamais dans le navigateur)
   const [pinTarget, setPinTarget] = useState<Reservation | null>(null);
   const [pinCode, setPinCode] = useState('');
   const [pinError, setPinError] = useState(false);
+  const [pinNeedsSetup, setPinNeedsSetup] = useState(false);
+  const [pinBusy, setPinBusy] = useState(false);
 
   const [form, setForm] = useState({
     booking_type: 'nuit' as 'nuit' | 'passe_temps',
@@ -384,53 +386,70 @@ export function ReservationsScreen({ villas, reservations, profile, activityLog,
     await supabase.from('activity_log').insert({ action, details, reservation_id: reservationId });
   }
 
-  // Annule > 10 min après création → PIN Patron requis (anti-fraude)
-  function isCancelLocked(r: Reservation): boolean {
-    if (r.booking_type !== 'passe_temps') return false;
-    const created = new Date(r.created_at).getTime();
-    return Date.now() - created > 10 * 60 * 1000;
-  }
-
   function requestDelete(r: Reservation) {
-    if (isCancelLocked(r)) {
-      setPinTarget(r);
-      setPinCode('');
-      setPinError(false);
-    } else {
-      void doDelete(r, false);
-    }
+    setPinTarget(r);
+    setPinCode('');
+    setPinError(false);
+    setPinNeedsSetup(false);
   }
 
-  function confirmPinDelete() {
-    if (pinCode === ADMIN_PIN && pinTarget) {
-      const target = pinTarget;
-      setPinTarget(null);
-      setPinCode('');
-      void doDelete(target, true);
-    } else {
+  async function confirmPinDelete() {
+    if (!pinTarget) return;
+    if (pinCode.length !== 4) {
       setPinError(true);
       setTimeout(() => { setPinCode(''); setPinError(false); }, 600);
+      return;
     }
+    setPinBusy(true);
+    if (pinNeedsSetup) {
+      const { error: setErr } = await supabase.rpc('set_owner_pin', { p_pin: pinCode });
+      if (setErr) {
+        setPinBusy(false);
+        setPinError(true);
+        setTimeout(() => { setPinCode(''); setPinError(false); }, 600);
+        return;
+      }
+      setPinNeedsSetup(false);
+    }
+    const { error } = await supabase.rpc('delete_reservation_protected', {
+      p_reservation_id: pinTarget.id,
+      p_pin: pinCode,
+    });
+    setPinBusy(false);
+    if (error) {
+      if (error.message?.includes('PIN_NOT_CONFIGURED')) {
+        setPinNeedsSetup(true);
+        setPinCode('');
+        setPinError(false);
+        return;
+      }
+      setPinError(true);
+      setTimeout(() => { setPinCode(''); setPinError(false); }, 600);
+      return;
+    }
+    const target = pinTarget;
+    setPinTarget(null);
+    setPinCode('');
+    await finalizeDelete(target);
   }
 
-  async function doDelete(r: Reservation, pinUsed: boolean) {
+  async function finalizeDelete(r: Reservation) {
     try {
       const paths = [r.id_card_front, r.id_card_back].filter((p): p is string => !!p);
       if (paths.length > 0) {
         await supabase.storage.from('identity-docs').remove(paths);
       }
-      await supabase.from('reservations').delete().eq('id', r.id);
-      await logActivity(
-        'annulation',
-        `Annulation réservation ${r.booking_type === 'passe_temps' ? 'passe-temps' : 'nuitée'} — ${r.client_name}` +
-          ` · ${villaName(r.villa_id)} · ${formatFCFA(r.total_price)}` +
-          (pinUsed ? ' (autorisée avec code PIN Patron)' : ''),
-        r.id,
-      );
-      onChange();
     } catch {
-      // ignore
+      // les photos sont facultatives ; on continue si leur nettoyage échoue
     }
+    await logActivity(
+      'annulation',
+      `Annulation réservation ${r.booking_type === 'passe_temps' ? 'passe-temps' : 'nuitée'} — ${r.client_name}` +
+        ` · ${villaName(r.villa_id)} · ${formatFCFA(r.total_price)}` +
+        ' (autorisée avec code PIN Patron)',
+      r.id,
+    );
+    onChange();
   }
 
   function sendWhatsApp(r: Reservation) {
@@ -649,14 +668,10 @@ export function ReservationsScreen({ villas, reservations, profile, activityLog,
                             </button>
                             <button
                               onClick={() => requestDelete(r)}
-                              className={`w-8 h-8 rounded-lg flex items-center justify-center active:scale-90 transition ${
-                                isCancelLocked(r)
-                                  ? 'text-red-400 bg-red-50' 
-                                  : 'text-slate-400 hover:bg-red-50 hover:text-red-500'
-                              }`}
-                              title={isCancelLocked(r) ? 'Code PIN Patron requis' : 'Annuler la réservation'}
+                              className="w-8 h-8 rounded-lg flex items-center justify-center text-red-400 bg-red-50 active:scale-90 transition"
+                              title="Annuler la réservation — code PIN Patron requis"
                             >
-                              {isCancelLocked(r) ? <Lock size={14} /> : <Trash2 size={14} />}
+                              <Lock size={14} />
                             </button>
                           </div>
                         </div>
@@ -1065,37 +1080,77 @@ export function ReservationsScreen({ villas, reservations, profile, activityLog,
               <Lock size={22} />
             </div>
             <h3 className="text-center font-bold text-slate-900 mb-1">Annulation protégée</h3>
-            <p className="text-center text-xs text-slate-400 mb-4">
-              Ce passe-temps a été enregistré il y a plus de 10 minutes.
-              Entrez le code PIN Patron pour autoriser l'annulation.
-            </p>
-            <input
-              type="tel"
-              inputMode="numeric"
-              maxLength={4}
-              autoFocus
-              value={pinCode}
-              onChange={(e) => setPinCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
-              className={`w-full rounded-xl border-2 px-4 py-3 text-center text-2xl font-mono font-bold tracking-[0.5em] outline-none transition mb-3 ${
-                pinError ? 'border-red-300 bg-red-50 text-red-400' : 'border-slate-200 bg-slate-50 text-slate-900'
-              }`}
-              placeholder="••••"
-            />
-            {pinError && <p className="text-xs text-red-500 text-center mb-2">Code incorrect</p>}
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                onClick={() => setPinTarget(null)}
-                className="rounded-xl bg-slate-100 text-slate-700 py-3 text-sm font-semibold active:scale-[0.98] transition"
-              >
-                Annuler
-              </button>
-              <button
-                onClick={confirmPinDelete}
-                className="rounded-xl bg-red-500 text-white py-3 text-sm font-bold active:scale-[0.98] transition"
-              >
-                Confirmer
-              </button>
-            </div>
+            {pinNeedsSetup ? (
+              <>
+                <p className="text-center text-xs text-slate-400 mb-4">
+                  Aucun code PIN n'est encore configuré. Choisissez votre code à 4 chiffres :
+                  il vous sera demandé pour chaque annulation de réservation.
+                </p>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={4}
+                  autoFocus
+                  value={pinCode}
+                  onChange={(e) => setPinCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  className={`w-full rounded-xl border-2 px-4 py-3 text-center text-2xl font-mono font-bold tracking-[0.5em] outline-none transition mb-3 ${
+                    pinError ? 'border-red-300 bg-red-50 text-red-400' : 'border-slate-200 bg-slate-50 text-slate-900'
+                  }`}
+                  placeholder="••••"
+                />
+                {pinError && <p className="text-xs text-red-500 text-center mb-2">Code invalide (4 chiffres requis)</p>}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    onClick={() => setPinTarget(null)}
+                    className="rounded-xl bg-slate-100 text-slate-700 py-3 text-sm font-semibold active:scale-[0.98] transition"
+                  >
+                    Plus tard
+                  </button>
+                  <button
+                    onClick={confirmPinDelete}
+                    disabled={pinBusy}
+                    className="rounded-xl bg-brand-700 text-white py-3 text-sm font-bold active:scale-[0.98] transition disabled:opacity-50"
+                  >
+                    {pinBusy ? '…' : 'Définir et annuler'}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="text-center text-xs text-slate-400 mb-4">
+                  Entrez votre code PIN Patron pour autoriser l'annulation de cette réservation
+                  ({pinTarget.booking_type === 'passe_temps' ? 'passe-temps' : 'nuitée'}).
+                </p>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={4}
+                  autoFocus
+                  value={pinCode}
+                  onChange={(e) => setPinCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  className={`w-full rounded-xl border-2 px-4 py-3 text-center text-2xl font-mono font-bold tracking-[0.5em] outline-none transition mb-3 ${
+                    pinError ? 'border-red-300 bg-red-50 text-red-400' : 'border-slate-200 bg-slate-50 text-slate-900'
+                  }`}
+                  placeholder="••••"
+                />
+                {pinError && <p className="text-xs text-red-500 text-center mb-2">Code incorrect</p>}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    onClick={() => setPinTarget(null)}
+                    className="rounded-xl bg-slate-100 text-slate-700 py-3 text-sm font-semibold active:scale-[0.98] transition"
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    onClick={confirmPinDelete}
+                    disabled={pinBusy}
+                    className="rounded-xl bg-red-500 text-white py-3 text-sm font-bold active:scale-[0.98] transition disabled:opacity-50"
+                  >
+                    {pinBusy ? '…' : 'Confirmer'}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
