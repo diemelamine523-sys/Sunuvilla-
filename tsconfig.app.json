@@ -17,7 +17,10 @@
     /* Path alias — depth-invariant imports for src (@/foo === src/foo from any file) */
     "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"]
+      "@/*": ["src/*"],
+      "@/lib/*": ["src/*"],
+      "@/components/*": ["src/*"],
+      "@/screens/*": ["src/*"]
     },
 
     /* Linting */
