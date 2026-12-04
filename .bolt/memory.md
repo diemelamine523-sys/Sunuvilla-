@@ -2,8 +2,10 @@
 
 ## Product intent & audience
 
-- App built with Vite + React, backed by Supabase (client + Edge Functions).
-- Uses a Supabase Edge Function `reset-user-password` for password reset; protected by session verification (no client-side account checks).
+- Application de gestion de locations/propriétés (Vite + React, backend Supabase : tables + Edge Functions).
+- Domaines de données : logements, réservations, électricité, ménage, profils utilisateurs, abonnements.
+- Espace administrateur réservé à un numéro patron spécifique (764066240) ; les autres comptes sont en période d'essai gratuit de 14 jours.
+- UI en français.
 
 ## Brand personality & voice
 
@@ -11,15 +13,18 @@
 
 ## Visual design & UX direction
 
-- Not yet inferred.
+- Écrans d'attente : afficher un état d'erreur explicite avec actions (« Réessayer », « Se déconnecter ») plutôt qu'un spinner infini — pattern à conserver pour les chargements bloquants.
 
 ## Decisions, constraints & rationale
 
-- Source files are flat in `src` (no real `lib/`, `components/`, `screens/` subfolders). Imports use alias subpaths (`@/lib/...`, `@/components/...`, `@/screens/...`); resolved by adding alias mappings in config (vite + tsconfig) rather than rewriting imports. Keep these aliases working when adding files.
-- `@` alias points to `src`.
-- `src/index.ts` was a misplaced Deno Edge Function; moved to `supabase/functions/reset-user-password/` so TypeScript doesn't compile it. Function config file also relocated from `src` (old name `admin-reset-password`) to the standard location. Don't place Deno/Edge files under `src`.
+- Source files flat in `src` (no real `lib/`, `components/`, `screens/` subfolders). Imports use alias subpaths (`@/lib/...`, `@/components/...`, `@/screens/...`); resolved via alias mappings in vite + tsconfig config. Keep these aliases working when adding files; `@` points to `src`.
+- Don't place Deno/Edge Function files under `src` — they live in `supabase/functions/` (e.g. `reset-user-password`, ex-`admin-reset-password`), protected by session verification.
+- Mot de passe : réinitialisation via Edge Function Supabase, sans vérification de compte côté client.
+- Les migrations Supabase (11 scripts) sont dans le projet mais n'avaient jamais été appliquées ; elles l'ont été manuellement dans l'ordre. À l'avenir, vérifier si de nouvelles migrations doivent être rejouées sur la base.
+- Le flux post-connexion dépend de l'existence d'une ligne `profiles` pour l'utilisateur ; une lecture échouée ou vide doit lever une erreur visible, jamais boucler sur le spinner.
 
 ## Open questions & assumptions
 
-- Assumption: the flat `src` layout is intentional; alias-based imports are the convention going forward.
-- Unknown: product domain, audience, and design system — no visual/brand context yet.
+- Assumption : le layout plat de `src` avec alias `@` est la convention à maintenir.
+- Inconnu : identité de marque, design system, préférences visuelles — aucun contexte visuel pour l'instant.
+- À confirmer : gestion de fin d'essai de 14 jours et facturation des abonnements.

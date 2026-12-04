@@ -52,6 +52,7 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
 
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [profileError, setProfileError] = useState(false);
   const [accessStatus, setAccessStatus] = useState<'active' | 'expired' | 'suspended'>('active');
   const [demoMode, setDemoMode] = useState(false);
 
@@ -85,10 +86,15 @@ export default function App() {
       .maybeSingle();
 
     if (error) {
-      setAccessStatus('expired');
+      setProfileError(true);
       return;
     }
     const p = data as Profile | null;
+    if (!p) {
+      setProfileError(true);
+      return;
+    }
+    setProfileError(false);
     setProfile(p);
     setAccessStatus(computeAccessStatus(p));
   }, [session]);
@@ -165,7 +171,32 @@ export default function App() {
     );
   }
 
-  // If profile hasn't loaded yet, show spinner (but only briefly)
+  if (profileError && !profile) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-sand-50 px-6 text-center">
+        <RefreshCw size={28} className="text-brand-600" />
+        <p className="text-sm text-slate-600">
+          Impossible de charger votre profil. Vérifiez votre connexion puis réessayez.
+        </p>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={loadProfile}
+            className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-bold text-white active:scale-[0.98] transition"
+          >
+            Réessayer
+          </button>
+          <button
+            onClick={handleSignOut}
+            className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold text-slate-600 active:scale-[0.98] transition"
+          >
+            Se déconnecter
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // If profile hasn't loaded yet, show spinner
   if (!profile) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-sand-50">
