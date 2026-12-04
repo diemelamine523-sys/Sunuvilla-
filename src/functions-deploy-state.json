@@ -1,0 +1,9 @@
+{
+  "projectId": "73332103",
+  "functions": {
+    "admin-reset-password": {
+      "hasChanged": false,
+      "hash": "69452a10bcb70b00e571ca7571c1cf7caff2eba89fcf7c39033ebef3ce56f687"
+    }
+  }
+}
